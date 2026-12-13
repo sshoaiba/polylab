@@ -3,6 +3,14 @@
 A command-line tool that finds Polymarket markets and prices multi-leg combos from live order books.
 It needs only Python 3.9+, with no installs, keys or wallet. It reads public market data only and never places orders.
 
+## On your phone (no coding)
+
+`index.html` is a web page version for Polymarket US: open it in your phone's browser, tap picks, and it prices the combo.
+Once GitHub Pages is on (Settings → Pages → Deploy from branch → `main`, `/ (root)`), it's at
+**https://sshoaiba.github.io/polylab/**. Add it to your home screen to use it like an app.
+
+## Command-line tool
+
 It works with two exchanges. Choose one with `-x`:
 
 | | `-x us` (default) | `-x intl` |
