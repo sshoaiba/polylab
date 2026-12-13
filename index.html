@@ -34,6 +34,9 @@ input:focus,select:focus{border-color:var(--blue);outline:none}
 .chips{display:flex;gap:8px;overflow-x:auto;padding:12px 0 4px;scrollbar-width:none}
 .chips button{flex:none;height:36px;padding:0 14px;border-radius:18px;border:2px solid var(--line);background:var(--bg);font-weight:600;font-size:14px}
 .chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#sports button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
+.chips.sub{padding-top:4px}
+.chips.sub button{height:32px;font-size:13px}
 .status{color:var(--mute);font-size:14px;margin:8px 0}
 .ev{border-top:1px solid var(--line);padding:14px 0}
 .ev h3{margin:0;font-size:17px;line-height:1.25}
@@ -116,7 +119,8 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
     </div>
     <div class="sugmsg" id="sugMsg">Picks at random from the games listed below that match, one per game. Tap again for a different mix.</div>
   </div>
-  <div class="chips" id="chips" role="group" aria-label="League"></div>
+  <div class="chips" id="sports" role="group" aria-label="Sports"></div>
+  <div class="chips sub" id="chips" role="group" aria-label="League"></div>
   <div class="status" id="status">Loading games…</div>
   <div id="list"></div>
 </section>
@@ -168,6 +172,9 @@ const cents = p => p == null ? '–' : Math.round(p * 100) + '¢';
 const num = v => { const n = parseFloat(v); return isFinite(n) ? n : null; };
 
 let events = [], searchMode = false, league = 'All', sug = 0;
+let sports = new Set();
+try { sports = new Set(JSON.parse(localStorage.getItem('polylab.sports.v1') || '[]')); } catch (e) {}
+const saveSports = () => { try { localStorage.setItem('polylab.sports.v1', JSON.stringify([...sports])); } catch (e) {} };
 let slip = [], mine = {};
 try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); slip = s.slip || []; mine = s.mine || {};
   if (s.stake) $('stake').value = s.stake; if (s.fee) $('fee').value = s.fee; } catch (e) {}
@@ -265,17 +272,32 @@ async function doSearch(q) {
 
 const leagueOf = e => e.primaryTag?.label || (e.category ? e.category[0].toUpperCase() + e.category.slice(1) : 'Other');
 
+// Sport comes from the market type, e.g. "basketball_team_full_game_winner" -> Basketball.
+function sportOf(e) {
+  const t = (e.markets || []).map(m => m.sportsMarketType || '').find(x => x && x !== 'futures') || e.eventState?.type || '';
+  const k = t.split(/[_-]/)[0];
+  if (k && k !== 'futures') return k[0].toUpperCase() + k.slice(1);
+  return e.category && e.category !== 'sports' ? e.category[0].toUpperCase() + e.category.slice(1) : 'Other';
+}
+const inSports = e => !sports.size || sports.has(sportOf(e));
+
 function visible() {
-  return events.filter(e => league === 'All' || leagueOf(e) === league);
+  return events.filter(e => inSports(e) && (league === 'All' || leagueOf(e) === league));
 }
 
 function render() {
+  const sc = {};
+  events.forEach(e => sc[sportOf(e)] = (sc[sportOf(e)] || 0) + 1);
+  const sn = Object.keys(sc).sort((a, b) => sc[b] - sc[a]);
+  $('sports').innerHTML = `<button aria-pressed="${!sports.size}" data-s="">All sports</button>` + sn.map(n =>
+    `<button aria-pressed="${sports.has(n)}" data-s="${esc(n)}">${esc(n)} ${sc[n]}</button>`).join('') +
+    [...sports].filter(n => !sc[n]).map(n => `<button aria-pressed="true" data-s="${esc(n)}">${esc(n)} 0</button>`).join('');
   const counts = {};
-  events.forEach(e => counts[leagueOf(e)] = (counts[leagueOf(e)] || 0) + 1);
+  events.filter(inSports).forEach(e => counts[leagueOf(e)] = (counts[leagueOf(e)] || 0) + 1);
   const names = ['All', ...Object.keys(counts).sort((a, b) => counts[b] - counts[a])];
   if (!names.includes(league)) league = 'All';
-  $('chips').innerHTML = names.map(n =>
-    `<button aria-pressed="${n === league}" data-l="${esc(n)}">${esc(n)}${n === 'All' ? '' : ' ' + counts[n]}</button>`).join('');
+  $('chips').innerHTML = names.length > 2 ? names.map(n =>
+    `<button aria-pressed="${n === league}" data-l="${esc(n)}">${n === 'All' ? 'All leagues' : esc(n) + ' ' + counts[n]}</button>`).join('') : '';
   const ev = visible();
   $('status').textContent = ev.length
     ? `${ev.length} ${searchMode ? 'results' : liveMode() ? 'live games · prices update every 30 seconds' : 'games starting in the window'} · prices are what you pay to buy`
@@ -442,7 +464,7 @@ function suggest() {
   }
   if (out.length < 2) {
     const g = new Set(cands.map(c => eventKey(c.m.slug))).size;
-    $('sugMsg').textContent = `${g ? 'Only one game matches' : 'No games match'}. Try a longer time window, the All league chip, or another range.`;
+    $('sugMsg').textContent = `${g ? 'Only one game matches' : 'No games match'}. Try a longer time window, more sports or leagues, or another range.`;
     return;
   }
   slip = out; save(); render(); renderSlip();
@@ -464,6 +486,13 @@ async function copy() {
 $('list').addEventListener('click', e => {
   const b = e.target.closest('.side');
   if (b && !b.disabled) toggle(b.dataset.slug, b.dataset.long === 'true');
+});
+$('sports').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const n = b.dataset.s;
+  if (!n) sports.clear(); else if (sports.has(n)) sports.delete(n); else sports.add(n);
+  league = 'All'; saveSports(); render();
 });
 $('chips').addEventListener('click', e => {
   const b = e.target.closest('button');
