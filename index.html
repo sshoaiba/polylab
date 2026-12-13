@@ -44,6 +44,8 @@ input:focus,select:focus{border-color:var(--blue);outline:none}
 .side[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
 .side:disabled{opacity:.45;cursor:not-allowed}
 .nc{font-size:12px;color:var(--mute)}
+.live{display:inline-block;background:var(--red);color:#fff;font-weight:800;font-size:12px;padding:1px 7px;border-radius:5px;margin-right:6px;vertical-align:1px}
+.score{font-weight:700;color:var(--ink)}
 #slip h2{font-size:28px;line-height:1.05;margin:0 0 4px}
 .metro{list-style:none;margin:14px 0 0;padding:0;position:relative}
 .metro li{position:relative;padding:0 0 16px 34px}
@@ -92,6 +94,7 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
   <div class="tools">
     <input type="search" id="q" placeholder="Search a team, player or topic" aria-label="Search markets">
     <select id="hours" aria-label="Time window">
+      <option value="live">Live now</option>
       <option value="12">Next 12h</option><option value="24">Next 24h</option>
       <option value="36" selected>Next 36h</option><option value="72">Next 3 days</option>
     </select>
@@ -218,16 +221,25 @@ function when(t) {
 
 const isOpen = m => m.active && !m.closed && String(m.status || '').endsWith('OPEN');
 
-async function loadGames() {
+const liveMode = () => $('hours').value === 'live';
+const isLive = e => !!(e.eventState && e.eventState.live && !e.eventState.ended);
+function liveText(e) {
+  const st = e.eventState || {};
+  return [st.score, [st.period, st.elapsed].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
+}
+
+async function loadGames(quiet) {
   searchMode = false;
-  $('status').textContent = 'Loading games…';
-  const h = +$('hours').value, now = new Date();
-  const iso = d => d.toISOString().replace(/\.\d+Z$/, 'Z');
-  const base = `/v1/events?active=true&closed=false&limit=100&startTimeMin=${iso(now)}&startTimeMax=${iso(new Date(+now + h * 3.6e6))}`;
+  if (!quiet) $('status').textContent = liveMode() ? 'Loading live games…' : 'Loading games…';
+  const now = new Date(), iso = d => d.toISOString().replace(/\.\d+Z$/, 'Z');
+  // live: games that started in the last 12 hours and are still in progress
+  const [from, to] = liveMode() ? [new Date(+now - 12 * 3.6e6), now] : [now, new Date(+now + +$('hours').value * 3.6e6)];
+  const base = `/v1/events?active=true&closed=false&limit=100&startTimeMin=${iso(from)}&startTimeMax=${iso(to)}`;
   try {
     const pages = await Promise.all([0, 100, 200, 300].map(o => get(base + '&offset=' + o).catch(() => ({events: []}))));
     const seen = new Set();
     events = pages.flatMap(p => p.events || []).filter(e => !seen.has(e.id) && seen.add(e.id));
+    if (liveMode()) events = events.filter(isLive);
     events.sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
     render();
   } catch (e) {
@@ -263,13 +275,13 @@ function render() {
     `<button aria-pressed="${n === league}" data-l="${esc(n)}">${esc(n)}${n === 'All' ? '' : ' ' + counts[n]}</button>`).join('');
   const ev = visible();
   $('status').textContent = ev.length
-    ? `${ev.length} ${searchMode ? 'results' : 'games'}${searchMode ? '' : ' starting in the window'} · prices are what you pay to buy`
-    : (searchMode ? 'Nothing found. Try another word.' : 'No games in this window. Try a longer one.');
+    ? `${ev.length} ${searchMode ? 'results' : liveMode() ? 'live games · prices update every 30 seconds' : 'games starting in the window'} · prices are what you pay to buy`
+    : (searchMode ? 'Nothing found. Try another word.' : liveMode() ? 'No games are live right now. Pick a time window to see upcoming games.' : 'No games in this window. Try a longer one.');
   const inSlip = new Map(slip.map(l => [l.slug, l.long]));
   $('list').innerHTML = ev.slice(0, 150).map(e => {
     const ms = (e.markets || []).filter(isOpen);
     if (!ms.length) return '';
-    return `<article class="ev"><h3>${esc(shortTitle(e, ms[0]))}</h3><small>${esc(leagueOf(e))} · ${esc(when(e.startTime || ms[0].gameStartTime))}</small>` +
+    return `<article class="ev"><h3>${esc(shortTitle(e, ms[0]))}</h3><small>${isLive(e) ? `<span class="live">LIVE</span><span class="score">${esc(liveText(e))}</span> · ${esc(leagueOf(e))}` : `${esc(leagueOf(e))} · ${esc(when(e.startTime || ms[0].gameStartTime))}`}</small>` +
       ms.map(m => {
         const lab = marketLabel(m);
         return `<div class="mk">${lab ? `<div class="lab">${esc(lab)}</div>` : ''}<div class="sides">` +
@@ -412,7 +424,7 @@ function suggest() {
   const [lo, hi] = $('sRange').value.split('-').map(Number), want = +$('sLegs').value;
   const cands = [];
   visible().forEach(e => (e.markets || []).filter(m => isOpen(m) && m.comboEnabled).forEach(m => {
-    if (e.startTime && new Date(e.startTime) < Date.now()) return;
+    if (!liveMode() && e.startTime && new Date(e.startTime) < Date.now()) return;
     sides(m).forEach(s => { if (s.buy != null && s.buy >= lo && s.buy <= hi && (s.spread ?? 1) <= 0.03) cands.push({e, m, s}); });
   }));
   // shuffle so each tap gives a different mix, then keep one leg per game
@@ -467,6 +479,11 @@ $('q').addEventListener('input', () => {
   t = setTimeout(() => q.length >= 2 ? doSearch(q) : loadGames(), 350);
 });
 $('hours').addEventListener('change', () => { $('q').value = ''; loadGames(); });
+// in live mode, reload games and slip prices every 30 seconds while the page is visible
+setInterval(() => {
+  if (!liveMode() || searchMode || document.hidden) return;
+  loadGames(true).then(() => slip.length && refresh());
+}, 30000);
 $('stake').addEventListener('input', () => { save(); renderSlip(); });
 $('fee').addEventListener('change', () => { save(); renderSlip(); });
 $('refresh').addEventListener('click', refresh);
