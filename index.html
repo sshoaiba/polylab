@@ -28,6 +28,9 @@ main{max-width:1240px;margin:0 auto;padding:16px;display:grid;gap:24px}
 .tools{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
 input[type=search],input[type=number],select{height:44px;border:2px solid var(--line);background:var(--bg);border-radius:10px;padding:0 12px;font-size:16px;width:100%}
 input:focus,select:focus{border-color:var(--blue);outline:none}
+.sug{margin-top:12px;padding:12px;border-radius:12px;background:var(--card);border-left:6px solid var(--amber)}
+.sugrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;margin-top:8px}
+.sugmsg{font-size:13px;color:var(--mute);margin-top:8px}
 .chips{display:flex;gap:8px;overflow-x:auto;padding:12px 0 4px;scrollbar-width:none}
 .chips button{flex:none;height:36px;padding:0 14px;border-radius:18px;border:2px solid var(--line);background:var(--bg);font-weight:600;font-size:14px}
 .chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
@@ -99,6 +102,20 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
       <option value="36" selected>Next 36h</option><option value="72">Next 3 days</option>
     </select>
   </div>
+  <div class="sug" id="sugBox">
+    <strong>Suggest a combo</strong>
+    <div class="sugrow">
+      <select id="sLegs" aria-label="Number of legs"><option value="2">2 legs</option><option value="3" selected>3 legs</option><option value="4">4 legs</option><option value="5">5 legs</option><option value="6">6 legs</option></select>
+      <select id="sRange" aria-label="Each leg's chance">
+        <option value="0.75-0.9">Strong favourites 75–90%</option>
+        <option value="0.6-0.85" selected>Favourites 60–85%</option>
+        <option value="0.45-0.7">Close games 45–70%</option>
+        <option value="0.25-0.5">Underdogs 25–50%</option>
+      </select>
+      <button class="btn p" id="suggest">Suggest</button>
+    </div>
+    <div class="sugmsg" id="sugMsg">Picks at random from the games listed below that match, one per game. Tap again for a different mix.</div>
+  </div>
   <div class="chips" id="chips" role="group" aria-label="League"></div>
   <div class="status" id="status">Loading games…</div>
   <div id="list"></div>
@@ -125,20 +142,6 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
     <button class="btn" id="copy">Copy combo</button>
     <button class="btn" id="clear">Clear</button>
   </div>
-  <details id="sugBox">
-    <summary>Suggest a combo for me</summary>
-    <div class="row">
-      <label>Legs<select id="sLegs"><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select></label>
-      <label>Each leg's chance<select id="sRange">
-        <option value="0.75-0.9">Strong favourites (75–90%)</option>
-        <option value="0.6-0.85" selected>Favourites (60–85%)</option>
-        <option value="0.45-0.7">Close games (45–70%)</option>
-        <option value="0.25-0.5">Underdogs (25–50%)</option>
-      </select></label>
-    </div>
-    <div class="acts"><button class="btn p" id="suggest">Suggest</button></div>
-    <p class="note">Picks legs from the games and league shown on the left, one per game, preferring busy markets. Tap again for a different mix.</p>
-  </details>
   <details>
     <summary>How to read this</summary>
     <p class="note"><b>Chance all win</b> multiplies each leg's market price, which is the market's own estimate. <b>Your odds</b>: type your own chance for each leg, and the page shows whether the combo is worth it to you (expected value). With no odds of your own, a combo at market prices is worth slightly less than your stake, because of fees and spreads.</p>
@@ -437,8 +440,15 @@ function suggest() {
     used.add(k); out.push(legFrom(c.e, c.m, c.s.long));
     if (out.length === want) break;
   }
-  if (out.length < 2) { $('slipStatus').textContent = 'Not enough matching games. Try a longer time window, another league or another range.'; return; }
+  if (out.length < 2) {
+    const g = new Set(cands.map(c => eventKey(c.m.slug))).size;
+    $('sugMsg').textContent = `${g ? 'Only one game matches' : 'No games match'}. Try a longer time window, the All league chip, or another range.`;
+    return;
+  }
   slip = out; save(); render(); renderSlip();
+  const where = (liveMode() ? 'live games' : 'games in the ' + $('hours').selectedOptions[0].text.toLowerCase()) + (league === 'All' ? '' : ' (' + league + ')');
+  $('sugMsg').textContent = `Picked ${out.length} at random from ${new Set(cands.map(c => eventKey(c.m.slug))).size} matching ${where}: each priced ${Math.round(lo * 100)}–${Math.round(hi * 100)}¢, one per game, only markets with a tight buy/sell gap. These are not predictions. Tap Suggest again for a different mix.`;
+  $('slipStatus').textContent = `${out.length} suggested legs, picked at random. Every leg must win. Edit freely.`;
   $('slip').scrollIntoView();
 }
 
