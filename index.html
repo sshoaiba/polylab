@@ -83,6 +83,28 @@ dt{color:var(--mute)}dd{margin:0;text-align:right;font-weight:600;font-variant-n
 details{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
 summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}
 .note{font-size:13px;color:var(--mute);margin-top:14px}
+.hlink{display:inline-flex;align-items:center;min-height:44px;margin-top:6px;color:#fff;font-weight:800;text-decoration:underline;text-underline-offset:4px}
+.placed{margin-top:14px;padding:12px;border-radius:12px;background:var(--card);border-left:6px solid var(--green)}
+#picks{border-top:6px solid var(--ink);padding-top:16px}
+@media(min-width:900px){#picks{grid-column:1/-1}}
+#picks h2{font-size:28px;line-height:1.05;margin:0 0 4px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:10px}
+.stats div{background:var(--card);border-radius:12px;padding:12px}
+.stats b{display:block;font-size:26px;line-height:1.1;font-weight:800}
+.stats span{font-size:13px;color:var(--mute)}
+  .scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;margin-top:14px;font-size:15px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
+th{font-size:13px;color:var(--mute);font-weight:600}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.pk{border-top:1px solid var(--line);padding:12px 0}
+.pk header{display:flex;justify-content:space-between;gap:10px;align-items:baseline;background:none;color:inherit;padding:0}
+.pk ul{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:4px;font-size:15px}
+.pk li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:6px}
+.tag{font-size:13px;font-weight:800;padding:2px 8px;border-radius:6px;white-space:nowrap}
+.tag.won{background:var(--green);color:#fff}.tag.lost{background:var(--red);color:#fff}.tag.pending{background:var(--line)}
+.pk .acts{margin-top:8px}.pk .btn{height:40px;font-size:14px;padding:0 12px}
+textarea{width:100%;font:14px/1.4 ui-monospace,monospace;border:2px solid var(--line);border-radius:10px;padding:8px;background:var(--bg);margin-top:8px}
 #bar{position:fixed;left:0;right:0;bottom:0;background:var(--blue);color:#fff;display:flex;align-items:center;gap:12px;padding:12px 16px;border:0;width:100%;text-align:left;font-weight:700;font-size:16px;min-height:64px}
 #bar[hidden]{display:none}
 #bar span{flex:1}
@@ -93,6 +115,7 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
 <header><div>
 <h1>Combo builder</h1>
 <p>Polymarket US · live prices · tap picks to build a combo</p>
+<a class="hlink" href="#picks" id="picksLink">My picks</a>
 </div></header>
 
 <main>
@@ -146,6 +169,15 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
     <button class="btn" id="copy">Copy combo</button>
     <button class="btn" id="clear">Clear</button>
   </div>
+  <div class="placed" id="placedBox" hidden>
+    <strong>Placed this in the app? Save it to My picks</strong>
+    <div class="row">
+      <label>Amount you paid ($)<input type="number" id="pStake" min="0" step="0.01" inputmode="decimal"></label>
+      <label>Payout if all win ($)<input type="number" id="pPay" min="0" step="0.01" inputmode="decimal"></label>
+    </div>
+    <div class="acts"><button class="btn p" id="savePick">Save to My picks</button></div>
+    <p class="note">Filled in from this page's estimate. Change them to match what the app showed you.</p>
+  </div>
   <details>
     <summary>How to read this</summary>
     <p class="note"><b>Chance all win</b> multiplies each leg's market price, which is the market's own estimate. <b>Your odds</b>: type your own chance for each leg, and the page shows whether the combo is worth it to you (expected value). With no odds of your own, a combo at market prices is worth slightly less than your stake, because of fees and spreads.</p>
@@ -153,6 +185,23 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
     <p class="note">Fees follow Polymarket US's published combo fee: C × p × [Θ(1−p) + 0.06(1−p)⁴], plus 0.60 × p⁸ × C × p(1−p) from Dec 17, 2026, 1:00 PM ET.</p>
   </details>
   <p class="note">This page only reads public prices. It has no account access and places no trades.</p>
+</section>
+
+<section id="picks" aria-label="My picks">
+  <h2>My picks</h2>
+  <p class="note" style="margin-top:0">Combos you saved after placing them. Results fill in automatically when games finish.</p>
+  <div id="pkStats"></div>
+  <div id="pkLeague"></div>
+  <div class="acts"><button class="btn p" id="checkRes">Check results</button></div>
+  <div id="pkList"></div>
+  <details>
+    <summary>Back up or move your picks</summary>
+    <p class="note">Your picks are stored only in this browser on this phone. Copy a backup now and then, and paste it here to restore, or to move to another phone.</p>
+    <div class="acts"><button class="btn" id="bkCopy">Copy backup</button></div>
+    <textarea id="bkText" rows="4" placeholder="Paste a backup here" aria-label="Backup text"></textarea>
+    <div class="acts"><button class="btn" id="bkRestore">Restore from pasted backup</button></div>
+    <div class="note" id="bkMsg"></div>
+  </details>
 </section>
 </main>
 
@@ -329,6 +378,7 @@ function legFrom(e, m, long) {
     pick: lab ? `${lab}: ${s.name}` : s.name,
     game: shortTitle(e, m), start: e?.startTime || m.gameStartTime || null,
     buy: s.buy, fair: s.fair, spread: s.spread,
+    league: e ? leagueOf(e) : 'Other', sport: e ? sportOf(e) : 'Other',
   };
 }
 
@@ -399,9 +449,11 @@ function renderSlip() {
     $('result').innerHTML = '<div class="empty">Tap a price on the left (or above, on a phone) to add a pick. Add 2 or more for a combo, or open “Suggest a combo for me”.</div>';
     $('warn').innerHTML = '';
     $('bar').hidden = true;
+    $('placedBox').hidden = true;
     return;
   }
   const r = compute();
+  openPlaced();
   $('legs').innerHTML = slip.map(l => {
     const k = l.slug + ':' + l.long;
     return `<li><div class="leg"><strong>${esc(l.pick)}</strong><button class="x" data-rm="${esc(k)}" aria-label="Remove ${esc(l.pick)}">×</button>
@@ -531,7 +583,150 @@ $('copy').addEventListener('click', copy);
 $('suggest').addEventListener('click', suggest);
 $('bar').addEventListener('click', () => $('slip').scrollIntoView());
 
+
+// ---------- My picks ----------
+const PK = 'polylab.picks.v1';
+let picks = [];
+try { picks = JSON.parse(localStorage.getItem(PK) || '[]'); } catch (e) {}
+const savePicks = () => { try { localStorage.setItem(PK, JSON.stringify(picks)); } catch (e) {} };
+
+// A leg's settled value: 1 won, 0 lost, in between = settled at its last fair price; null = not settled.
+const legVal = l => l.settle == null ? null : (l.long ? l.settle : 1 - l.settle);
+
+function pickResult(p) {
+  if (p.manual === 'won') return {status: 'won', ret: p.payout};
+  if (p.manual === 'lost') return {status: 'lost', ret: 0};
+  const vs = p.legs.map(legVal);
+  if (vs.some(v => v === 0)) return {status: 'lost', ret: 0};
+  if (vs.some(v => v == null)) return {status: 'pending', ret: null};
+  const f = vs.reduce((a, v) => a * v, 1);
+  return {status: f > 0 ? 'won' : 'lost', ret: p.payout * f};
+}
+
+function openPlaced() {
+  const box = $('placedBox');
+  if (!slip.length) { box.hidden = true; return; }
+  box.hidden = false;
+  const r = compute();
+  if (!box.dataset.touched) { $('pStake').value = r.stake ? r.stake.toFixed(2) : ''; $('pPay').value = r.C ? r.C.toFixed(2) : ''; }
+}
+
+function savePick() {
+  const stake = num($('pStake').value), payout = num($('pPay').value);
+  if (!slip.length || !stake || !payout) { $('savePick').textContent = 'Enter amount and payout'; setTimeout(() => $('savePick').textContent = 'Save to My picks', 2500); return; }
+  picks.unshift({
+    id: Date.now().toString(36), at: new Date().toISOString(), stake, payout,
+    legs: slip.map(l => ({slug: l.slug, long: l.long, pick: l.pick, game: l.game, start: l.start, buy: l.buy,
+      league: l.league || 'Other', sport: l.sport || 'Other', settle: null})),
+  });
+  savePicks();
+  delete $('placedBox').dataset.touched;
+  $('savePick').textContent = 'Saved ✓';
+  setTimeout(() => $('savePick').textContent = 'Save to My picks', 2500);
+  renderPicks();
+}
+
+async function checkResults(quiet) {
+  const todo = picks.flatMap(p => p.legs).filter(l => l.settle == null && (!l.start || new Date(l.start) < Date.now()));
+  if (!quiet) $('checkRes').textContent = 'Checking…';
+  const uniq = [...new Set(todo.map(l => l.slug))];
+  const got = {};
+  await Promise.all(uniq.map(async slug => {
+    try {
+      const r = await fetch(G + '/v1/markets/' + encodeURIComponent(slug) + '/settlement');
+      if (!r.ok) return;                       // not settled yet
+      const d = await r.json();
+      if (typeof d.settlement === 'number') got[slug] = d.settlement;
+    } catch (e) {}
+  }));
+  todo.forEach(l => { if (slug_in(got, l.slug)) l.settle = got[l.slug]; });
+  savePicks(); renderPicks();
+  if (!quiet) { $('checkRes').textContent = Object.keys(got).length ? `Updated ${Object.keys(got).length} result${Object.keys(got).length > 1 ? 's' : ''}` : 'No new results yet'; setTimeout(() => $('checkRes').textContent = 'Check results', 3000); }
+}
+const slug_in = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+
+function renderPicks() {
+  $('picksLink').textContent = picks.length ? `My picks (${picks.length})` : 'My picks';
+  if (!picks.length) {
+    $('pkStats').innerHTML = '<div class="empty">No saved picks yet. After you place a combo in the Polymarket US app, tap “Save to My picks” under your combo.</div>';
+    $('pkLeague').innerHTML = ''; $('pkList').innerHTML = '';
+    return;
+  }
+  const rs = picks.map(pickResult);
+  const done = picks.filter((p, i) => rs[i].status !== 'pending');
+  const staked = done.reduce((a, p) => a + p.stake, 0);
+  const ret = rs.reduce((a, r) => a + (r.ret || 0), 0);
+  const won = rs.filter(r => r.status === 'won').length, lost = rs.filter(r => r.status === 'lost').length;
+  const pend = rs.length - won - lost, profit = ret - staked;
+  $('pkStats').innerHTML = `<div class="stats">
+    <div><b class="${profit >= 0 ? 'pos' : 'neg'}">${profit >= 0 ? '+' : '−'}${money(Math.abs(profit))}</b><span>Profit on finished combos</span></div>
+    <div><b>${staked ? ((profit / staked) * 100).toFixed(0) + '%' : '–'}</b><span>Return on money staked</span></div>
+    <div><b>${won}–${lost}</b><span>Combos won–lost${pend ? ` · ${pend} pending` : ''}</span></div>
+    <div><b>${money(staked)}</b><span>Staked on finished combos</span></div></div>`;
+
+  // leg results by league: your hit rate vs what the prices implied
+  const g = {};
+  picks.forEach(p => p.legs.forEach(l => {
+    const v = legVal(l);
+    if (v !== 0 && v !== 1) return;
+    const k = (l.sport || 'Other') + ' · ' + (l.league || 'Other');
+    const x = g[k] || (g[k] = {n: 0, w: 0, exp: 0});
+    x.n++; x.w += v; x.exp += l.buy || 0;
+  }));
+  const rows = Object.entries(g).sort((a, b) => b[1].n - a[1].n);
+  $('pkLeague').innerHTML = rows.length ? `<div class="scroll"><table><thead><tr><th>Sport · league</th><th class="n">Legs</th><th class="n">You won</th><th class="n">Prices expected</th><th class="n">Edge</th></tr></thead><tbody>` +
+    rows.map(([k, x]) => { const hit = x.w / x.n, exp = x.exp / x.n, ed = hit - exp;
+      return `<tr><td>${esc(k)}</td><td class="n">${x.n}</td><td class="n">${pct(hit)}</td><td class="n">${pct(exp)}</td><td class="n ${ed >= 0 ? 'pos' : 'neg'}">${ed >= 0 ? '+' : '−'}${Math.abs(ed * 100).toFixed(0)} pts</td></tr>`; }).join('') +
+    `</tbody></table></div><p class="note">“Prices expected” is the average price you paid, which is the market's chance. If you keep winning more legs than that in a league over 50+ legs, you may have an edge there. Under about 30 legs, it's mostly luck.</p>` : '';
+
+  const icon = l => { const v = legVal(l); return v == null ? '•' : v === 1 ? '<span class="pos">✓</span>' : v === 0 ? '<span class="neg">✗</span>' : '½'; };
+  $('pkList').innerHTML = picks.map((p, i) => { const r = rs[i];
+    const d = new Date(p.at).toLocaleDateString(undefined, {month: 'short', day: 'numeric'});
+    return `<article class="pk"><header><strong>${d} · ${p.legs.length} leg${p.legs.length > 1 ? 's' : ''} · ${money(p.stake)} to win ${money(p.payout)}</strong>
+      <span class="tag ${r.status}">${r.status === 'won' ? 'Won ' + money(r.ret) : r.status === 'lost' ? 'Lost' : 'Pending'}</span></header>
+      <ul>${p.legs.map(l => `<li>${icon(l)}<span>${esc(l.pick)} <small class="note">${esc(l.game)} · ${cents(l.buy)}</small></span></li>`).join('')}</ul>
+      <div class="acts">${p.manual ? `<button class="btn" data-pk="undo" data-id="${p.id}">Undo manual result</button>` : r.status === 'pending' ? `<button class="btn" data-pk="won" data-id="${p.id}">Mark won</button><button class="btn" data-pk="lost" data-id="${p.id}">Mark lost</button>` : ''}
+      <button class="btn" data-pk="del" data-id="${p.id}">Delete</button></div></article>`; }).join('');
+}
+
+$('pkList').addEventListener('click', e => {
+  const b = e.target.closest('[data-pk]');
+  if (!b) return;
+  const p = picks.find(x => x.id === b.dataset.id);
+  if (!p) return;
+  const a = b.dataset.pk;
+  if (a === 'del') {
+    if (b.dataset.sure) { picks = picks.filter(x => x !== p); }
+    else { b.dataset.sure = '1'; b.textContent = 'Tap again to delete'; setTimeout(() => { delete b.dataset.sure; b.textContent = 'Delete'; }, 3000); return; }
+  } else if (a === 'undo') delete p.manual;
+  else p.manual = a;
+  savePicks(); renderPicks();
+});
+$('savePick').addEventListener('click', savePick);
+['pStake', 'pPay'].forEach(id => $(id).addEventListener('input', () => $('placedBox').dataset.touched = '1'));
+$('checkRes').addEventListener('click', () => checkResults(false));
+$('picksLink').addEventListener('click', e => { e.preventDefault(); $('picks').scrollIntoView(); });
+$('bkCopy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(JSON.stringify({polylab: 1, picks})); $('bkMsg').textContent = `Copied ${picks.length} saved combos. Paste it somewhere safe, like a note.`; }
+  catch (e) { $('bkText').value = JSON.stringify({polylab: 1, picks}); $('bkMsg').textContent = 'Copy was blocked: the backup is in the box above. Select it and copy it yourself.'; }
+});
+$('bkRestore').addEventListener('click', () => {
+  try {
+    const d = JSON.parse($('bkText').value.trim());
+    const list = Array.isArray(d) ? d : d.picks;
+    if (!Array.isArray(list) || !list.every(x => x && x.id && Array.isArray(x.legs))) throw 0;
+    const have = new Set(picks.map(x => x.id));
+    const add = list.filter(x => !have.has(x.id));
+    picks = [...picks, ...add].sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+    savePicks(); renderPicks();
+    $('bkMsg').textContent = `Restored ${add.length} combo${add.length === 1 ? '' : 's'}${list.length - add.length ? ` (${list.length - add.length} already here)` : ''}.`;
+    $('bkText').value = '';
+  } catch (e) { $('bkMsg').textContent = 'That doesn’t look like a Polylab backup. Paste the whole text you copied.'; }
+});
+
 renderSlip();
+renderPicks();
+checkResults(true);
 loadGames().then(() => slip.length && refresh());
 }
 </script>
