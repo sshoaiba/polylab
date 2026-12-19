@@ -84,6 +84,11 @@ details{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
 summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}
 .note{font-size:13px;color:var(--mute);margin-top:14px}
 .hlink{display:inline-flex;align-items:center;min-height:44px;margin-top:6px;color:#fff;font-weight:800;text-decoration:underline;text-underline-offset:4px}
+.coach{margin-top:14px;display:grid;gap:8px}
+.coach h3{margin:6px 0 0;font-size:20px}
+.tip{padding:10px 12px;border-radius:10px;background:var(--card);border-left:6px solid var(--line);font-size:15px}
+.tip.bad{border-color:var(--red)}.tip.ok{border-color:var(--green)}.tip.info{border-color:var(--amber)}
+.tip b{display:block}
 .placed{margin-top:14px;padding:12px;border-radius:12px;background:var(--card);border-left:6px solid var(--green)}
 #picks{border-top:6px solid var(--ink);padding-top:16px}
 @media(min-width:900px){#picks{grid-column:1/-1}}
@@ -192,7 +197,8 @@ textarea{width:100%;font:14px/1.4 ui-monospace,monospace;border:2px solid var(--
   <p class="note" style="margin-top:0">Combos you saved after placing them. Results fill in automatically when games finish.</p>
   <div id="pkStats"></div>
   <div id="pkLeague"></div>
-  <div class="acts"><button class="btn p" id="checkRes">Check results</button></div>
+  <div class="acts"><button class="btn p" id="checkRes">Check results</button><button class="btn" id="coachCopy">Copy for Claude</button></div>
+  <div class="coach" id="coach"></div>
   <div id="pkList"></div>
   <details>
     <summary>Back up or move your picks</summary>
@@ -615,7 +621,7 @@ function savePick() {
   const stake = num($('pStake').value), payout = num($('pPay').value);
   if (!slip.length || !stake || !payout) { $('savePick').textContent = 'Enter amount and payout'; setTimeout(() => $('savePick').textContent = 'Save to My picks', 2500); return; }
   picks.unshift({
-    id: Date.now().toString(36), at: new Date().toISOString(), stake, payout,
+    id: Date.now().toString(36), at: new Date().toISOString(), stake, payout, est: compute().C || null,
     legs: slip.map(l => ({slug: l.slug, long: l.long, pick: l.pick, game: l.game, start: l.start, buy: l.buy,
       league: l.league || 'Other', sport: l.sport || 'Other', settle: null})),
   });
@@ -649,7 +655,7 @@ function renderPicks() {
   $('picksLink').textContent = picks.length ? `My picks (${picks.length})` : 'My picks';
   if (!picks.length) {
     $('pkStats').innerHTML = '<div class="empty">No saved picks yet. After you place a combo in the Polymarket US app, tap “Save to My picks” under your combo.</div>';
-    $('pkLeague').innerHTML = ''; $('pkList').innerHTML = '';
+    $('pkLeague').innerHTML = ''; $('pkList').innerHTML = ''; $('coach').innerHTML = '';
     return;
   }
   const rs = picks.map(pickResult);
@@ -687,7 +693,133 @@ function renderPicks() {
       <ul>${p.legs.map(l => `<li>${icon(l)}<span>${esc(l.pick)} <small class="note">${esc(l.game)} · ${cents(l.buy)}</small></span></li>`).join('')}</ul>
       <div class="acts">${p.manual ? `<button class="btn" data-pk="undo" data-id="${p.id}">Undo manual result</button>` : r.status === 'pending' ? `<button class="btn" data-pk="won" data-id="${p.id}">Mark won</button><button class="btn" data-pk="lost" data-id="${p.id}">Mark lost</button>` : ''}
       <button class="btn" data-pk="del" data-id="${p.id}">Delete</button></div></article>`; }).join('');
+  renderCoach();
 }
+
+
+// ---------- Coach: rule-based review of saved bets ----------
+function coachData() {
+  const rs = picks.map(pickResult);
+  const done = picks.map((p, i) => ({p, r: rs[i]})).filter(x => x.r.status !== 'pending');
+  const legs = picks.flatMap(p => p.legs.map(l => ({...l, at: p.at, live: !!(l.start && new Date(l.start) < new Date(p.at)), v: legVal(l)})));
+  const settled = legs.filter(l => l.v === 0 || l.v === 1);
+  return {rs, done, legs, settled};
+}
+const hitStats = ls => ({n: ls.length, hit: ls.length ? ls.reduce((a, l) => a + l.v, 0) / ls.length : 0,
+  exp: ls.length ? ls.reduce((a, l) => a + (l.buy || 0), 0) / ls.length : 0});
+
+function coachTips() {
+  const {done, legs, settled} = coachData();
+  const tips = [];   // [kind, title, advice]
+  if (!picks.length) return tips;
+  const nDone = done.length;
+  if (nDone < 20) tips.push(['info', `Only ${nDone} finished combo${nDone === 1 ? '' : 's'} so far`,
+    'Results over a few bets are mostly luck. Treat the notes below as early signs, and judge yourself after 30–50 finished combos.']);
+
+  // 1. too many legs
+  const avgLegs = picks.reduce((a, p) => a + p.legs.length, 0) / picks.length;
+  const big = done.filter(x => x.p.legs.length >= 4);
+  if (avgLegs > 3.2 || big.length >= 3) {
+    const bw = big.filter(x => x.r.status === 'won').length;
+    tips.push(['bad', `Your combos average ${avgLegs.toFixed(1)} legs`,
+      `Each extra leg adds fees and spread and cuts your chance of winning.${big.length ? ` Your 4+ leg combos won ${bw} of ${big.length}.` : ''} Try 2–3 legs, and only include legs where you have a real view.`]);
+  } else tips.push(['ok', `Combo size is sensible (${avgLegs.toFixed(1)} legs on average)`, 'Short combos keep fees down and give you a real chance of winning.']);
+
+  // 2. long shots
+  const ls = legs.filter(l => (l.buy || 1) < 0.3);
+  if (ls.length / Math.max(1, legs.length) > 0.25) {
+    const h = hitStats(settled.filter(l => (l.buy || 1) < 0.3));
+    tips.push(['bad', `${Math.round(ls.length / legs.length * 100)}% of your legs are long shots (under 30¢)`,
+      `Studies show cheap long shots lose the most money on prediction markets.${h.n >= 5 ? ` Yours won ${pct(h.hit)} vs ${pct(h.exp)} expected.` : ''} Lean towards picks between 40¢ and 85¢.`]);
+  }
+
+  // 3. same-game legs
+  const sg = picks.filter(p => new Set(p.legs.map(l => eventKey(l.slug))).size < p.legs.length).length;
+  if (sg) tips.push(['bad', `${sg} combo${sg > 1 ? 's have' : ' has'} two legs from the same game`,
+    'Legs from one game are linked, so the payout overstates your real chance, and the app may not accept them. Use one leg per game.']);
+
+  // 4. live betting
+  const live = settled.filter(l => l.live), pre = settled.filter(l => !l.live);
+  if (live.length >= 8) {
+    const a = hitStats(live), b = hitStats(pre);
+    const ea = a.hit - a.exp;
+    tips.push([ea < -0.05 ? 'bad' : ea > 0.05 ? 'ok' : 'info', `Live bets: won ${pct(a.hit)} of ${a.n} legs vs ${pct(a.exp)} expected`,
+      ea < -0.05 ? `You do worse live than the prices implied${b.n ? ` (before games start: ${pct(b.hit)} vs ${pct(b.exp)})` : ''}. Live prices move fast and sharp traders react first. Consider betting before games start.`
+        : ea > 0.05 ? 'You beat the live prices so far. Keep tracking: live results swing a lot.' : 'About what the prices implied: no edge either way yet.']);
+  }
+
+  // 5. leagues where you lose / win
+  const g = {};
+  settled.forEach(l => { const k = (l.sport || 'Other') + ' · ' + (l.league || 'Other'); (g[k] = g[k] || []).push(l); });
+  const ranked = Object.entries(g).map(([k, ls]) => [k, hitStats(ls)]).filter(([, x]) => x.n >= 10).sort((a, b) => (a[1].hit - a[1].exp) - (b[1].hit - b[1].exp));
+  if (ranked.length) {
+    const [wk, w] = ranked[0], [bk, bst] = ranked[ranked.length - 1];
+    if (w.hit - w.exp < -0.06) tips.push(['bad', `Weakest: ${wk}, won ${pct(w.hit)} of ${w.n} legs vs ${pct(w.exp)} expected`,
+      'The market reads this league better than you do so far. Bet it less, or study it more before betting.']);
+    if (bst.hit - bst.exp > 0.06 && bk !== wk) tips.push(['ok', `Strongest: ${bk}, won ${pct(bst.hit)} of ${bst.n} legs vs ${pct(bst.exp)} expected`,
+      'This could be where your knowledge helps. Keep tracking to confirm it isn’t luck.']);
+  }
+
+  // 6. stake sizing and chasing losses
+  const st = picks.map(p => p.stake).sort((a, b) => a - b), med = st[Math.floor(st.length / 2)];
+  const huge = picks.filter(p => p.stake > 3 * med);
+  if (picks.length >= 5 && huge.length) tips.push(['bad', `${huge.length} bet${huge.length > 1 ? 's were' : ' was'} over 3× your usual stake (${money(med)})`,
+    'Big swings in stake size mean one loss can undo many wins. Pick a fixed stake, for example 1–2% of the money you set aside, and keep to it.']);
+  const chron = [...picks].sort((a, b) => a.at.localeCompare(b.at));
+  let chase = 0;
+  for (let i = 1; i < chron.length; i++) {
+    const prev = chron[i - 1], cur = chron[i];
+    const prevLostBefore = pickResult(prev).status === 'lost' && prev.legs.every(l => !l.start || new Date(l.start) < new Date(cur.at));
+    if (prevLostBefore && cur.stake > prev.stake * 1.5) chase++;
+  }
+  if (chase) tips.push(['bad', `${chase} time${chase > 1 ? 's' : ''} you raised your stake by over 50% right after a loss`,
+    'That’s chasing losses, the most expensive habit in betting. After a loss, keep the same stake or take a break.']);
+
+  // 7. price paid vs page estimate
+  const withEst = picks.filter(p => p.est);
+  if (withEst.length >= 3) {
+    const gap = withEst.reduce((a, p) => a + (p.payout / p.est - 1), 0) / withEst.length;
+    if (gap < -0.04) tips.push(['bad', `The app's payouts were ${Math.abs(gap * 100).toFixed(0)}% lower than the page's estimates on average`,
+      'You may be accepting combo quotes well below fair. Check the price before confirming, try again a bit later, or compare with Kalshi.']);
+    else tips.push(['ok', 'The payouts you got were close to fair estimates', 'You’re not overpaying for combo quotes.']);
+  }
+
+  // 8. overall
+  if (nDone >= 10) {
+    const staked = done.reduce((a, x) => a + x.p.stake, 0), ret = done.reduce((a, x) => a + (x.r.ret || 0), 0);
+    const h = hitStats(settled);
+    tips.push([ret >= staked ? 'ok' : 'info', `Overall: ${ret >= staked ? 'up' : 'down'} ${money(Math.abs(ret - staked))} on ${nDone} combos; legs won ${pct(h.hit)} vs ${pct(h.exp)} expected`,
+      h.hit - h.exp > 0.03 ? 'Your picks beat the market prices: a good sign, if it holds over more bets.' :
+      h.hit - h.exp < -0.03 ? 'Your picks did worse than the market prices. Bet smaller and only where you know more than the market.' :
+      'Your picks are about as good as the market prices, so fees decide the result. Small, short combos lose least.']);
+  }
+  return tips;
+}
+
+function renderCoach() {
+  const tips = coachTips();
+  $('coach').innerHTML = tips.length ? '<h3>Review of your betting</h3>' + tips.map(([k, t, a]) =>
+    `<div class="tip ${k}"><b>${esc(t)}</b>${esc(a)}</div>`).join('') : '';
+}
+
+function coachText() {
+  const lines = picks.slice().reverse().map(p => {
+    const r = pickResult(p);
+    const legsTxt = p.legs.map(l => { const v = legVal(l);
+      return `  - ${l.pick} | ${l.game} | ${l.sport}/${l.league} | paid ${cents(l.buy)} | ${l.start && new Date(l.start) < new Date(p.at) ? 'live' : 'pre-game'} | ${v == null ? 'pending' : v === 1 ? 'won' : v === 0 ? 'lost' : 'void ' + v}`; }).join('\n');
+    return `${p.at.slice(0, 16).replace('T', ' ')} UTC | stake ${money(p.stake)} | payout ${money(p.payout)}${p.est ? ` (page est. ${money(p.est)})` : ''} | ${r.status}${r.ret ? ' ' + money(r.ret) : ''}\n${legsTxt}`;
+  });
+  return `My Polymarket US combos (${picks.length}). Please review what I did wrong and what to change.\n\n` + lines.join('\n\n') +
+    '\n\nCoach notes on the page:\n' + coachTips().map(([, t, a]) => '- ' + t + ': ' + a).join('\n');
+}
+
+$('coachCopy').addEventListener('click', async () => {
+  const b = $('coachCopy');
+  if (!picks.length) { b.textContent = 'No picks saved yet'; setTimeout(() => b.textContent = 'Copy for Claude', 2500); return; }
+  try { await navigator.clipboard.writeText(coachText()); b.textContent = 'Copied: paste it to Claude'; }
+  catch (e) { $('bkText').value = coachText(); b.closest('section').querySelector('details').open = true; b.textContent = 'Copy blocked: text is in the box below'; }
+  setTimeout(() => b.textContent = 'Copy for Claude', 3500);
+});
 
 $('pkList').addEventListener('click', e => {
   const b = e.target.closest('[data-pk]');
